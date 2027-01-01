@@ -12,4 +12,7 @@
  */
 void ScheduleBatchPriority();
 
+/** Let the calling thread run only when nothing else needs the processor (best effort). */
+void ScheduleIdlePriority();
+
 #endif // BITCOIN_UTIL_BATCHPRIORITY_H

@@ -33,8 +33,10 @@
 #include <util/translation.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <csignal>
 #include <cstdio>
 #include <functional>
 #include <limits>
@@ -46,7 +48,10 @@
 #include <thread>
 #include <tuple>
 
-#ifndef WIN32
+#ifdef WIN32
+#include <io.h>
+#include <windows.h>
+#else
 #include <unistd.h>
 #endif
 
@@ -154,11 +159,12 @@ static void SetupCliArgs(ArgsManager& argsman)
     argsman.AddArg("-generate",
                    strprintf("Generate blocks, equivalent to RPC getnewaddress followed by RPC generatetoaddress. Optional positional integer "
                              "arguments are number of blocks to generate (default: %s) and maximum iterations to try (default: %s), equivalent to "
-                             "RPC generatetoaddress nblocks and maxtries arguments. Example: bitcoin-cli -generate 4 1000",
+                             "RPC generatetoaddress nblocks and maxtries arguments. Example: dndcoin-cli -generate 4 1000",
                              DEFAULT_NBLOCKS, DEFAULT_MAX_TRIES),
                    ArgsManager::ALLOW_ANY, OptionsCategory::CLI_COMMANDS);
     argsman.AddArg("-addrinfo", "Get the number of addresses known to the node, per network and total.", ArgsManager::ALLOW_ANY, OptionsCategory::CLI_COMMANDS);
     argsman.AddArg("-getinfo", "Get general information from the remote server. Note that unlike server-side RPC calls, the output of -getinfo is the result of multiple non-atomic requests. Some entries in the output may represent results from different states (e.g. wallet balance may be as of a different block from the chain state reported)", ArgsManager::ALLOW_ANY, OptionsCategory::CLI_COMMANDS);
+    argsman.AddArg("-mine=<threads>", "Mine with the processor of this computer to the wallet \"main\" (or the one given with -rpcwallet) and show the progress until Ctrl+C. The wallet is created if needed. Without a number, half of the processor threads are used, at most 8. Add the word force to mine without peers (only for the first node of a network).", ArgsManager::ALLOW_ANY, OptionsCategory::CLI_COMMANDS);
     argsman.AddArg("-netinfo", strprintf("Get network peer connection information from the remote server. An optional argument from 0 to %d can be passed for different peers listings (default: 0). If a non-zero value is passed, an additional \"outonly\" (or \"o\") argument can be passed to see outbound peers only. Pass \"help\" (or \"h\") for detailed help documentation.", NETINFO_MAX_LEVEL), ArgsManager::ALLOW_ANY, OptionsCategory::CLI_COMMANDS);
 
     SetupChainParamsBaseOptions(argsman);
@@ -173,7 +179,7 @@ static void SetupCliArgs(ArgsManager& argsman)
     argsman.AddArg("-rpcuser=<user>", "Username for JSON-RPC connections", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
     argsman.AddArg("-rpcwait", "Wait for RPC server to start", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
     argsman.AddArg("-rpcwaittimeout=<n>", strprintf("Timeout in seconds to wait for the RPC server to start, or 0 for no timeout. (default: %d)", DEFAULT_WAIT_CLIENT_TIMEOUT), ArgsManager::ALLOW_ANY | ArgsManager::DISALLOW_NEGATION, OptionsCategory::OPTIONS);
-    argsman.AddArg("-rpcwallet=<walletname>", "Send RPC for non-default wallet on RPC server (needs to exactly match corresponding -wallet option passed to bitcoind). This changes the RPC endpoint used, e.g. http://127.0.0.1:8332/wallet/<walletname>", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
+    argsman.AddArg("-rpcwallet=<walletname>", "Send RPC for non-default wallet on RPC server (needs to exactly match corresponding -wallet option passed to dndcoind). This changes the RPC endpoint used, e.g. http://127.0.0.1:8332/wallet/<walletname>", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
     argsman.AddArg("-stdin", "Read extra arguments from standard input, one per line until EOF/Ctrl-D (recommended for sensitive information such as passphrases). When combined with -stdinrpcpass, the first line from standard input is used for the RPC password.", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
     argsman.AddArg("-stdinrpcpass", "Read RPC password from standard input as a single line. When combined with -stdin, the first line from standard input is used for the RPC password. When combined with -stdinwalletpassphrase, -stdinrpcpass consumes the first line, and -stdinwalletpassphrase consumes the second.", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
     argsman.AddArg("-stdinwalletpassphrase", "Read wallet passphrase from standard input as a single line. When combined with -stdin, the first line from standard input is used for the wallet passphrase.", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
@@ -216,15 +222,15 @@ static int AppInitRPC(int argc, char* argv[])
             strUsage += FormatParagraph(LicenseInfo());
         } else {
             strUsage += "\n"
-                "The bitcoin-cli utility provides a command line interface to interact with a " CLIENT_NAME " RPC server.\n"
+                "The dndcoin-cli utility provides a command line interface to interact with a " CLIENT_NAME " RPC server.\n"
                 "\nIt can be used to query network information, manage wallets, create or broadcast transactions, and control the " CLIENT_NAME " server.\n"
                 "\nUse the \"help\" command to list all commands. Use \"help <command>\" to show help for that command.\n"
                 "The -named option allows you to specify parameters using the key=value format, eliminating the need to pass unused positional parameters.\n"
                 "\n"
-                "Usage: bitcoin-cli [options] <command> [params]\n"
-                "or:    bitcoin-cli [options] -named <command> [name=value]...\n"
-                "or:    bitcoin-cli [options] help\n"
-                "or:    bitcoin-cli [options] help <command>\n"
+                "Usage: dndcoin-cli [options] <command> [params]\n"
+                "or:    dndcoin-cli [options] -named <command> [name=value]...\n"
+                "or:    dndcoin-cli [options] help\n"
+                "or:    dndcoin-cli [options] help <command>\n"
                 "\n";
             strUsage += "\n" + gArgs.GetHelpMessage();
         }
@@ -291,7 +297,7 @@ struct AddrinfoRequestHandler : BaseRequestHandler {
     {
         if (!reply["error"].isNull()) {
             if (reply["error"]["code"].getInt<int>() == RPC_METHOD_NOT_FOUND) {
-                throw std::runtime_error("-addrinfo requires bitcoind v26.0 or later which supports getaddrmaninfo RPC. Please upgrade your node or use bitcoin-cli from the same version.");
+                throw std::runtime_error("-addrinfo requires dndcoind v26.0 or later which supports getaddrmaninfo RPC. Please upgrade your node or use dndcoin-cli from the same version.");
             }
             return reply;
         }
@@ -491,15 +497,15 @@ public:
                 n = *res;
                 m_details_level = std::min(n, NETINFO_MAX_LEVEL);
             } else {
-                throw std::runtime_error(strprintf("invalid -netinfo level argument: %s\nFor more information, run: bitcoin-cli -netinfo help", args.at(0)));
+                throw std::runtime_error(strprintf("invalid -netinfo level argument: %s\nFor more information, run: dndcoin-cli -netinfo help", args.at(0)));
             }
             if (args.size() > 1) {
                 if (std::string_view s{args.at(1)}; n && (s == "o" || s == "outonly")) {
                     m_outbound_only_selected = true;
                 } else if (n) {
-                    throw std::runtime_error(strprintf("invalid -netinfo outonly argument: %s\nFor more information, run: bitcoin-cli -netinfo help", s));
+                    throw std::runtime_error(strprintf("invalid -netinfo outonly argument: %s\nFor more information, run: dndcoin-cli -netinfo help", s));
                 } else {
-                    throw std::runtime_error(strprintf("invalid -netinfo outonly argument: %s\nThe outonly argument is only valid for a level greater than 0 (the first argument). For more information, run: bitcoin-cli -netinfo help", s));
+                    throw std::runtime_error(strprintf("invalid -netinfo outonly argument: %s\nThe outonly argument is only valid for a level greater than 0 (the first argument). For more information, run: dndcoin-cli -netinfo help", s));
                 }
             }
         }
@@ -517,7 +523,7 @@ public:
 
         const UniValue& networkinfo{batch[ID_NETWORKINFO]["result"]};
         if (networkinfo["version"].getInt<int>() < 209900) {
-            throw std::runtime_error("-netinfo requires bitcoind server to be running v0.21.0 and up");
+            throw std::runtime_error("-netinfo requires dndcoind server to be running v0.21.0 and up");
         }
         const int64_t time_now{TicksSinceEpoch<std::chrono::seconds>(CliClock::now())};
 
@@ -742,17 +748,17 @@ public:
         "* The local addresses table lists each local address broadcast by the node, the port, and the score.\n\n"
         "Examples:\n\n"
         "Peer counts table of reachable networks and list of local addresses\n"
-        "> bitcoin-cli -netinfo\n\n"
+        "> dndcoin-cli -netinfo\n\n"
         "The same, preceded by a peers listing without address and version columns\n"
-        "> bitcoin-cli -netinfo 1\n\n"
+        "> dndcoin-cli -netinfo 1\n\n"
         "Full dashboard\n"
-        + strprintf("> bitcoin-cli -netinfo %d\n\n", NETINFO_MAX_LEVEL) +
+        + strprintf("> dndcoin-cli -netinfo %d\n\n", NETINFO_MAX_LEVEL) +
         "Full dashboard, but with outbound peers only\n"
-        + strprintf("> bitcoin-cli -netinfo %d outonly\n\n", NETINFO_MAX_LEVEL) +
+        + strprintf("> dndcoin-cli -netinfo %d outonly\n\n", NETINFO_MAX_LEVEL) +
         "Full live dashboard, adjust --interval or --no-title as needed (Linux)\n"
-        + strprintf("> watch --interval 1 --no-title bitcoin-cli -netinfo %d\n\n", NETINFO_MAX_LEVEL) +
+        + strprintf("> watch --interval 1 --no-title dndcoin-cli -netinfo %d\n\n", NETINFO_MAX_LEVEL) +
         "See this help\n"
-        "> bitcoin-cli -netinfo help\n"};
+        "> dndcoin-cli -netinfo help\n"};
 };
 
 /** Process RPC generatetoaddress request. */
@@ -806,10 +812,10 @@ static std::optional<UniValue> CallIPC(BaseRequestHandler* rh, const std::string
         throw std::runtime_error("-rpcconnect and -ipcconnect options cannot both be enabled");
     }
 
-    std::unique_ptr<interfaces::Init> local_init{interfaces::MakeBasicInit("bitcoin-cli")};
+    std::unique_ptr<interfaces::Init> local_init{interfaces::MakeBasicInit("dndcoin-cli")};
     if (!local_init || !local_init->ipc()) {
         if (ipcconnect == "auto") return {}; // Use HTTP if -ipcconnect=auto is set and there is no IPC support.
-        throw std::runtime_error("bitcoin-cli was not built with IPC support");
+        throw std::runtime_error("dndcoin-cli was not built with IPC support");
     }
 
     std::unique_ptr<interfaces::Init> node_init;
@@ -1229,12 +1235,20 @@ static UniValue CallRPC(BaseRequestHandler* rh, const std::string& strMethod, co
     } catch (const CConnectionFailed& e) {
         const std::string formatted_error{*e.what() ? strprintf(" (%s)", e.what()) : ""};
         throw CConnectionFailed(strprintf("Error while attempting to communicate with server %s:%d%s\n\n"
-                    "Make sure the bitcoind server is running and that you are connecting to the correct RPC port.\n"
-                    "Use \"bitcoin-cli -help\" for more info.",
+                    "Make sure the dndcoind server is running and that you are connecting to the correct RPC port.\n"
+                    "Use \"dndcoin-cli -help\" for more info.",
                     host, port, formatted_error));
     }
 
     if (response.status == HTTP_UNAUTHORIZED) {
+        // The node writes a new cookie file just before it starts to answer. If we looked at the file a moment
+        // too early, -rpcwait has to try again with the new one.
+        if (auth_cookie_result.has_value() && gArgs.GetBoolArg("-rpcwait", false)) {
+            std::string new_credentials;
+            if (GetAuthCookie(new_credentials) == AuthCookieResult::Ok && new_credentials != rpc_credentials) {
+                throw CConnectionFailed("the node is starting");
+            }
+        }
         std::string error{"Authorization failed: "};
         if (auth_cookie_result.has_value()) {
             switch (*auth_cookie_result) {
@@ -1343,7 +1357,7 @@ static void ParseError(const UniValue& error, std::string& strPrint, int& nRet)
         }
         if (err_code.isNum() && err_code.getInt<int>() == RPC_WALLET_NOT_SPECIFIED) {
             strPrint += " Or for the CLI, specify the \"-rpcwallet=<walletname>\" option before the command";
-            strPrint += " (run \"bitcoin-cli -h\" for help or \"bitcoin-cli listwallets\" to see which wallets are currently loaded).";
+            strPrint += " (run \"dndcoin-cli -h\" for help or \"dndcoin-cli listwallets\" to see which wallets are currently loaded).";
         }
     } else {
         strPrint = "error: " + error.write();
@@ -1548,6 +1562,153 @@ static void SetGenerateToAddressArgs(const std::string& address, std::vector<std
     args.emplace(args.begin() + 1, address);
 }
 
+//! Set when the user wants to leave the -mine screen.
+static std::atomic<bool> g_mine_stop{false};
+//! Set when -mine has told the node to stop mining.
+static std::atomic<bool> g_mine_done{false};
+
+#ifdef WIN32
+static BOOL WINAPI HandleConsoleEvent(DWORD)
+{
+    g_mine_stop = true;
+    // When the window is closed, Windows ends the program as soon as this function returns.
+    for (int i{0}; i < 40 && !g_mine_done; ++i) Sleep(100);
+    return TRUE;
+}
+#else
+static void HandleMineSignal(int) { g_mine_stop = true; }
+#endif
+
+/** Call an RPC for -mine: returns the result, throws with the message of the node on failure. */
+static UniValue MineCall(const std::string& method, const std::vector<std::string>& args = {}, const std::optional<std::string>& wallet = {})
+{
+    DefaultRequestHandler rh;
+    const UniValue reply{ConnectAndCallRPC(&rh, method, args, wallet)};
+    const UniValue& error{reply.find_value("error")};
+    if (!error.isNull()) {
+        const UniValue& message{error.find_value("message")};
+        throw std::runtime_error(message.isStr() ? message.get_str() : error.write());
+    }
+    return reply.find_value("result");
+}
+
+static bool HasWallet(const UniValue& wallets, const std::string& name)
+{
+    for (const UniValue& wallet : wallets.getValues()) {
+        if ((wallet.isObject() ? wallet["name"] : wallet).get_str() == name) return true;
+    }
+    return false;
+}
+
+static std::string FormatHashrate(double rate)
+{
+    if (rate >= 1e6) return strprintf("%.2f MH/s", rate / 1e6);
+    if (rate >= 1e3) return strprintf("%.2f kH/s", rate / 1e3);
+    return strprintf("%.0f H/s", rate);
+}
+
+/**
+ * -mine: mine to a wallet of the local node and show the progress until Ctrl+C.
+ * Uses the wallet given with -rpcwallet, or "main"; creates it if there is none.
+ */
+static int MineLoop(const std::vector<std::string>& args)
+{
+    const int64_t threads{gArgs.GetIntArg("-mine", 0)};
+    if (threads < 0) throw std::runtime_error("-mine: the number of threads must be positive");
+    const bool force{args.size() == 1 && args[0] == "force"};
+    if (!args.empty() && !force) throw std::runtime_error("-mine: unexpected argument, only \"force\" is known");
+    gArgs.SoftSetBoolArg("-rpcwait", true);
+    gArgs.SoftSetArg("-rpcwaittimeout", "300");
+
+    tfm::format(std::cout, "Connecting to the DNDcoin node...\n");
+    std::cout.flush();
+    MineCall("getblockcount");
+    // From now on a lost connection means that the node was stopped.
+    gArgs.ForceSetArg("-rpcwait", "0");
+
+    const std::string wallet{RpcWalletName(gArgs).value_or("main")};
+    if (!HasWallet(MineCall("listwallets"), wallet)) {
+        if (HasWallet(MineCall("listwalletdir")["wallets"], wallet)) {
+            MineCall("loadwallet", {wallet, "true"});
+        } else {
+            MineCall("createwallet", {wallet, "false", "false", "", "false", "true", "true"});
+            tfm::format(std::cout, "Created the wallet \"%s\". Make a backup of it: whoever has the wallet file has the coins.\n", wallet);
+        }
+    }
+    const std::string address{MineCall("getnewaddress", {"mining"}, wallet).get_str()};
+
+#ifdef WIN32
+    SetConsoleCtrlHandler(HandleConsoleEvent, TRUE);
+#else
+    std::signal(SIGINT, HandleMineSignal);
+    std::signal(SIGTERM, HandleMineSignal);
+    std::signal(SIGHUP, HandleMineSignal);
+#endif
+
+    std::vector<std::string> start{address};
+    // RPC arguments are positional: "null" keeps the default number of threads.
+    if (threads > 0 || force) start.push_back(threads > 0 ? ToString(threads) : "null");
+    if (force) start.emplace_back("true");
+    const int started{MineCall("startmining", start).getInt<int>()};
+    tfm::format(std::cout, "Mining with %d threads. Rewards go to %s\nPress Ctrl+C to stop.\n\n", started, address);
+
+    const bool terminal{
+#ifdef WIN32
+        _isatty(_fileno(stdout)) != 0
+#else
+        isatty(fileno(stdout)) != 0
+#endif
+    };
+    std::string last_line;
+    int64_t last_height{-1};
+    int64_t last_found{0};
+    int ret{EXIT_SUCCESS};
+    try {
+        for (int tick{0}; !g_mine_stop; ++tick) {
+            if (tick % 10 == 0) { // every 2 seconds
+                const UniValue status{MineCall("getminerstatus")};
+                if (!status["running"].get_bool()) {
+                    tfm::format(std::cout, "\nMining was stopped by another program.\n");
+                    return EXIT_SUCCESS;
+                }
+                const UniValue mining{MineCall("getmininginfo")};
+                const UniValue balances{MineCall("getbalances", {}, wallet)["mine"]};
+                const int64_t height{mining["blocks"].getInt<int64_t>()};
+                const int64_t found{status["blocks_found"].getInt<int64_t>()};
+                const std::string line{strprintf("%s | %s | block %d | peers %d | found %d | balance %s %s, maturing %s",
+                                                 status["state"].get_str(), FormatHashrate(status["hashrate"].get_real()), height,
+                                                 MineCall("getconnectioncount").getInt<int64_t>(), found,
+                                                 balances["trusted"].getValStr(), CURRENCY_UNIT, balances["immature"].getValStr())};
+                const std::string time{FormatISO8601DateTime(TicksSinceEpoch<std::chrono::seconds>(CliClock::now())).substr(11, 8)};
+                // Overwrite the line with spaces first: the new one may be shorter.
+                if (terminal) tfm::format(std::cout, "\r%s\r", std::string(last_line.size(), ' '));
+                if (found > last_found) tfm::format(std::cout, "%s UTC  Found a block! Height %d, your blocks: %d\n", time, height, found);
+                if (terminal) {
+                    last_line = line;
+                    tfm::format(std::cout, "%s", line);
+                } else if (height != last_height || tick % 300 == 0) {
+                    tfm::format(std::cout, "%s UTC  %s\n", time, line);
+                }
+                std::cout.flush();
+                last_height = height;
+                last_found = found;
+            }
+            UninterruptibleSleep(200ms);
+        }
+        MineCall("stopmining");
+        tfm::format(std::cout, "\n\nMining stopped. The node keeps running and helps the network.\n");
+    } catch (const CConnectionFailed&) {
+        tfm::format(std::cout, "\n\nThe node was stopped, so mining stopped too.\n");
+        ret = EXIT_FAILURE;
+    } catch (...) {
+        g_mine_done = true;
+        throw;
+    }
+    std::cout.flush();
+    g_mine_done = true;
+    return ret;
+}
+
 static int CommandLineRPC(int argc, char *argv[])
 {
     std::string strPrint;
@@ -1603,6 +1764,7 @@ static int CommandLineRPC(int argc, char *argv[])
             }
         }
         gArgs.CheckMultipleCLIArgs();
+        if (gArgs.IsArgSet("-mine") && !gArgs.IsArgNegated("-mine")) return MineLoop(args);
         std::unique_ptr<BaseRequestHandler> rh;
         std::string method;
         if (gArgs.GetBoolArg("-getinfo", false)) {

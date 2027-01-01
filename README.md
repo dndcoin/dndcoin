@@ -1,79 +1,66 @@
-Bitcoin Core integration/staging tree
-=====================================
+# DNDcoin (DNDC)
 
-https://bitcoincore.org
+A proof-of-work cryptocurrency with its own network, based on [Bitcoin Core](https://github.com/bitcoin/bitcoin) v32.2.
+Website: https://dndcoin.org
 
-For an immediately usable, binary version of the Bitcoin Core software, see
-https://bitcoincore.org/en/download/.
+> **Status: test network, not launched yet.** The main network is closed in the code and there are no public nodes yet.
+> Test coins are worth nothing and will not move to the main network.
 
-What is Bitcoin Core?
----------------------
+DNDcoin is an independent project. It is not affiliated with or endorsed by the Bitcoin Core developers.
 
-Bitcoin Core connects to the Bitcoin peer-to-peer network to download and fully
-validate blocks and transactions. It also includes a wallet and graphical user
-interface, which can be optionally built.
+## Like Bitcoin
 
-Further information about Bitcoin Core is available in the [doc folder](/doc).
+10-minute blocks, 50 DNDC per block, halving every 210,000 blocks, about 21 million coins in total, no premine,
+SegWit and Taproot from the first block.
 
-License
--------
+## Different from Bitcoin
 
-Bitcoin Core is released under the terms of the MIT license. See [COPYING](COPYING) for more
-information or see https://opensource.org/license/MIT.
+| | DNDcoin | Why |
+|---|---|---|
+| Mining | [yespower 1.0](https://www.openwall.com/yespower/) (N=2048, r=32, own personalization) | mined on ordinary processors; Bitcoin farms cannot take over a small network |
+| Difficulty | adjusted after every block (LWMA, 45 blocks) | the chain does not get stuck when a large miner leaves |
+| Block time limit | at most 20 minutes ahead of the clock | makes it harder to manipulate the difficulty |
 
-Development Process
--------------------
+Block ids are still SHA-256d. All network parameters: [ПАРАМЕТРЫ.md](ПАРАМЕТРЫ.md) (in Russian).
 
-The `master` branch is regularly built (see `doc/build-*.md` for instructions) and tested, but it is not guaranteed to be
-completely stable. [Tags](https://github.com/bitcoin/bitcoin/tags) are created
-regularly from release branches to indicate new official, stable release versions of Bitcoin Core.
+## Build and mine
 
-The https://github.com/bitcoin-core/gui repository is used exclusively for the
-development of the GUI. Its master branch is identical in all monotree
-repositories. Release branches and tags do not exist, so please do not fork
-that repository unless it is for development reasons.
+Linux (Ubuntu 24.04, also inside WSL on Windows):
 
-The contribution workflow is described in [CONTRIBUTING.md](CONTRIBUTING.md)
-and useful hints for developers can be found in [doc/developer-notes.md](doc/developer-notes.md).
+```bash
+bash contrib/dndcoin/build_wsl.sh        # installs packages, builds in ~/dndcoin
+bash contrib/dndcoin/mine.sh             # starts a test network node and mines, Ctrl+C stops mining
+```
 
-Testing
--------
+macOS 14 or newer, with the Xcode command line tools and CMake: `bash contrib/dndcoin/build_macos.sh`
 
-Testing and code review is the bottleneck for development; we get more pull
-requests than we can review and test on short notice. Please be patient and help out by testing
-other people's pull requests, and remember this is a security-critical project where any mistake might cost people
-lots of money.
+The miner is built in: `dndcoin-cli -testnet -mine=4`. It starts when the node has found other nodes and caught up.
 
-### Automated Testing
+## Checks
 
-Developers are strongly encouraged to write [unit tests](src/test/README.md) for new code, and to
-submit new unit tests for old code. Unit tests can be compiled and run
-(assuming they weren't disabled during the generation of the build system) with: `ctest`. Further details on running
-and extending unit tests can be found in [/src/test/README.md](/src/test/README.md).
+- `contrib/dndcoin/regtest_smoke.sh`: a private network, mining, a transfer.
+- `contrib/dndcoin/miner_test.sh`: the miner on two nodes.
+- Unit tests: `ctest --test-dir build`. 14 suites still fail because they contain Bitcoin's own addresses, keys and
+  block data. They are listed in [ПАРАМЕТРЫ.md](ПАРАМЕТРЫ.md).
 
-There are also [regression and integration tests](/test), written
-in Python.
-These tests can be run (if the [test dependencies](/test) are installed) with: `build/test/functional/test_runner.py`
-(assuming `build` is your build directory).
+The code has not had an independent security audit. The files in [doc/](doc) come from Bitcoin Core and describe Bitcoin.
 
-The CI (Continuous Integration) systems make sure that every pull request is tested on Windows, Linux, and macOS.
-The CI must pass on all commits before merge to avoid unrelated CI failures on new pull requests.
+## License
 
-### Manual Quality Assurance (QA) Testing
+MIT, see [COPYING](COPYING). Bitcoin Core is the work of the Bitcoin Core developers. yespower is by Alexander Peslyak
+and Colin Percival, BSD license, see the files in `src/crypto/yespower`.
 
-Changes should be tested by somebody other than the developer who wrote the
-code. This is especially important for large or high-risk changes. It is useful
-to add a test plan to the pull request description if testing the changes is
-not straightforward.
+The commit "Import Bitcoin Core v32.2" is the unchanged source of that release, so the commits after it show exactly
+what DNDcoin changed.
 
-Translations
-------------
+---
 
-Changes to translations as well as new translations can be submitted to
-[Bitcoin Core's Transifex page](https://explore.transifex.com/bitcoin/bitcoin/).
+## По-русски
 
-Translations are periodically pulled from Transifex and merged into the git repository. See the
-[translation process](doc/translation_process.md) for details on how this works.
+DNDcoin — криптовалюта со своей сетью на коде Bitcoin Core. Экономика как у Bitcoin: 50 DNDC за блок, блок раз
+в 10 минут, около 21 миллиона монет, без премайна. Отличия: майнинг на обычных процессорах (yespower) и пересчёт
+сложности после каждого блока.
 
-**Important**: We do not accept translation changes as GitHub pull requests because the next
-pull from Transifex would automatically overwrite them again.
+**Сейчас это тестовая сеть.** Её монеты ничего не стоят. Основная сеть ещё не запущена.
+
+Сборка и запуск: [СБОРКА.md](СБОРКА.md). Все параметры и что ещё не сделано: [ПАРАМЕТРЫ.md](ПАРАМЕТРЫ.md).

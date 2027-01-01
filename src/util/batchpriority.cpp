@@ -9,9 +9,14 @@
 
 #include <string>
 
-#ifndef WIN32
+#ifdef WIN32
+#include <windows.h>
+#else
 #include <pthread.h>
 #include <sched.h>
+#endif
+#ifdef __linux__
+#include <sys/resource.h>
 #endif
 
 void ScheduleBatchPriority()
@@ -22,5 +27,15 @@ void ScheduleBatchPriority()
     if (rc != 0) {
         LogWarning("Failed to pthread_setschedparam: %s", SysErrorString(rc));
     }
+#endif
+}
+
+void ScheduleIdlePriority()
+{
+#if defined(WIN32)
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
+#elif defined(__linux__)
+    // On Linux the nice value belongs to the thread; elsewhere it would slow down the whole node.
+    setpriority(PRIO_PROCESS, 0, 19);
 #endif
 }

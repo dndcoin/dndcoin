@@ -172,6 +172,7 @@ if(ENABLE_WALLET)
       init/bitcoin-wallet.cpp
       wallet/wallettool.cpp
     )
+    set_target_properties(bitcoin-wallet PROPERTIES OUTPUT_NAME dndcoin-wallet)
     add_windows_application_manifest(bitcoin-wallet)
     target_link_libraries(bitcoin-wallet
       core_interface
@@ -231,6 +232,7 @@ add_library(bitcoin_node STATIC EXCLUDE_FROM_ALL
   node/eviction.cpp
   node/interface_ui.cpp
   node/interfaces.cpp
+  node/internal_miner.cpp
   node/kernel_notifications.cpp
   node/mempool_args.cpp
   node/mempool_persist.cpp
@@ -312,6 +314,7 @@ if(BUILD_BITCOIN_BIN)
     bitcoin.cpp
     bitcoin-res.rc
   )
+  set_target_properties(bitcoin PROPERTIES OUTPUT_NAME dndcoin)
   add_windows_application_manifest(bitcoin)
   target_link_libraries(bitcoin core_interface bitcoin_common bitcoin_util)
   install_binary_component(bitcoin HAS_MANPAGE)
@@ -324,6 +327,7 @@ if(BUILD_DAEMON)
     bitcoind-res.rc
     init/bitcoind.cpp
   )
+  set_target_properties(bitcoind PROPERTIES OUTPUT_NAME dndcoind)
   add_windows_application_manifest(bitcoind)
   target_link_libraries(bitcoind
     core_interface
@@ -365,6 +369,7 @@ if(BUILD_CLI)
     bitcoin-cli-res.rc
     init/basic.cpp
   )
+  set_target_properties(bitcoin-cli PROPERTIES OUTPUT_NAME dndcoin-cli)
   add_windows_application_manifest(bitcoin-cli)
   target_link_libraries(bitcoin-cli
     core_interface
@@ -382,6 +387,7 @@ if(BUILD_TX)
     bitcoin-tx.cpp
     bitcoin-tx-res.rc
   )
+  set_target_properties(bitcoin-tx PROPERTIES OUTPUT_NAME dndcoin-tx)
   add_windows_application_manifest(bitcoin-tx)
   target_link_libraries(bitcoin-tx
     core_interface
@@ -398,6 +404,7 @@ if(BUILD_UTIL)
     bitcoin-util.cpp
     bitcoin-util-res.rc
   )
+  set_target_properties(bitcoin-util PROPERTIES OUTPUT_NAME dndcoin-util)
   add_windows_application_manifest(bitcoin-util)
   target_link_libraries(bitcoin-util
     core_interface

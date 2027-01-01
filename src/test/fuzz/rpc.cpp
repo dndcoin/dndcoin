@@ -81,7 +81,9 @@ const std::vector<std::string> RPC_COMMANDS_NOT_SAFE_FOR_FUZZING{
     "loadwallet",           // avoid reading from disk
     "savemempool",          // disabled as a precautionary measure: may take a file path argument in the future
     "setban",               // avoid DNS lookups
+    "startmining",          // avoid starting mining threads
     "stop",                 // avoid shutdown state
+    "stopmining",
 };
 
 // RPC commands which are safe for fuzzing.
@@ -136,6 +138,7 @@ const std::vector<std::string> RPC_COMMANDS_SAFE_FOR_FUZZING{
     "getmempoolfeeratediagram",
     "getmempoolcluster",
     "getmempoolinfo",
+    "getminerstatus",
     "getmininginfo",
     "getnettotals",
     "getnetworkhashps",

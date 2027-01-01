@@ -58,6 +58,7 @@
 #include <node/chainstatemanager_args.h>
 #include <node/context.h>
 #include <node/interface_ui.h>
+#include <node/internal_miner.h>
 #include <node/kernel_notifications.h>
 #include <node/mempool_args.h>
 #include <node/mempool_persist.h>
@@ -187,7 +188,7 @@ static constexpr int MIN_CORE_FDS = MIN_LEVELDB_FDS + NUM_FDS_MESSAGE_CAPTURE;
 /**
  * The PID file facilities.
  */
-static const char* BITCOIN_PID_FILENAME = "bitcoind.pid";
+static const char* BITCOIN_PID_FILENAME = "dndcoind.pid";
 /**
  * True if this process has created a PID file.
  * Used to determine whether we should remove the PID file on shutdown.
@@ -291,6 +292,7 @@ void Interrupt(NodeContext& node)
 #endif
     // Wake any threads that may be waiting for the tip to change.
     if (node.notifications) WITH_LOCK(node.notifications->m_tip_block_mutex, node.notifications->m_tip_block_cv.notify_all());
+    if (node.internal_miner) node.internal_miner->Interrupt();
     InterruptHTTPServer();
     InterruptHTTPRPC();
     InterruptRPC();
@@ -325,6 +327,8 @@ void Shutdown(NodeContext& node)
     StopREST();
     StopRPC();
     StopHTTPServer();
+    // While validation, the wallets and the scheduler still work: a miner thread may be submitting a block.
+    if (node.internal_miner) node.internal_miner->Stop();
     for (auto& client : node.chain_clients) {
         try {
             client->stop();
@@ -1247,6 +1251,12 @@ static bool LockDirectories(bool probeOnly)
 
 bool AppInitSanityChecks(const kernel::Context& kernel)
 {
+    // The genesis block of the main network is provisional: blocks mined on it now would be lost.
+    // Remove this check in the release that launches the main network.
+    if (Params().GetChainType() == ChainType::MAIN) {
+        return InitError(Untranslated("The DNDcoin main network has not been launched yet. Start with -testnet to use the test network."));
+    }
+
     // ********************************************************* Step 4: sanity checks
     auto result{kernel::SanityChecks(kernel)};
     if (!result) {
@@ -2406,6 +2416,8 @@ bool AppInitMain(NodeContext& node, interfaces::BlockAndHeaderTipInfo* tip_info)
     // cannot yet be called. Before we make it callable, we need to make sure
     // that the RPC's view of the best block is valid and consistent with
     // ChainstateManager's active tip.
+    node.internal_miner = std::make_unique<node::InternalMiner>(node);
+
     SetRPCWarmupFinished();
 
     uiInterface.InitMessage(_("Done loading"));

@@ -1,0 +1,62 @@
+# Builds the programs for miners on real Macs and checks them there.
+name: macOS
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Apple Silicon, runner: macos-15, arch: apple-silicon }
+          - { name: Intel, runner: macos-15-intel, arch: intel }
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Build and pack
+        run: TESTS=ON bash contrib/dndcoin/build_macos.sh
+
+      - name: Mining hash and difficulty tests
+        run: build/bin/test_bitcoin --run_test=pow_tests
+
+      - name: Unpack the archive like a user
+        run: |
+          mkdir "$HOME/unpacked"
+          tar -xzf ../dndcoin-release/*.tar.gz -C "$HOME/unpacked" --strip-components 1
+          cd "$HOME/unpacked"
+          ls -lR .
+          file bin/*
+          codesign --verify --verbose bin/dndcoind bin/dndcoin-cli
+          otool -L bin/dndcoind bin/dndcoin-cli
+          if otool -L bin/* | grep '^[[:space:]]' | grep -vE '/usr/lib/|/System/Library/'; then echo "needs a library that is not part of macOS"; exit 1; fi
+
+      - name: Private network
+        run: BIN="$HOME/unpacked/bin" bash contrib/dndcoin/regtest_smoke.sh
+
+      - name: Miner on two nodes
+        run: BIN="$HOME/unpacked/bin" BLOCK_WAIT=1200 bash contrib/dndcoin/miner_test.sh
+
+      - name: Collect the archive
+        run: mkdir release && cp ../dndcoin-release/* release/
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dndcoin-mac-${{ matrix.arch }}
+          path: release/
+          if-no-files-found: error

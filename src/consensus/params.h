@@ -123,6 +123,8 @@ struct Params {
     bool fPowNoRetargeting;
     int64_t nPowTargetSpacing;
     int64_t nPowTargetTimespan;
+    /** DNDcoin: number of recent blocks the per-block difficulty adjustment (LWMA-1) averages over. */
+    int64_t nLwmaAveragingWindow;
     std::chrono::seconds PowTargetSpacing() const
     {
         return std::chrono::seconds{nPowTargetSpacing};

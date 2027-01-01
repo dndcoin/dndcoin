@@ -27,3 +27,6 @@ target/
 /guix-build-*
 
 /ci/scratch/
+
+# DNDcoin: compiled by contrib/dndcoin/genesis/mine_genesis.py
+/contrib/dndcoin/genesis/yespower_miner

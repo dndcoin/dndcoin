@@ -26,7 +26,10 @@
  * Maximum amount of time that a block timestamp is allowed to exceed the
  * current time before the block will be accepted.
  */
-inline constexpr int64_t MAX_FUTURE_BLOCK_TIME = 2 * 60 * 60;
+// DNDcoin: 20 minutes instead of Bitcoin's 2 hours. With a per-block difficulty
+// adjustment (LWMA-1) a long future-time limit lets miners lower the difficulty by
+// faking timestamps; the recommended limit for N=45, T=600 s is about T*N/20.
+inline constexpr int64_t MAX_FUTURE_BLOCK_TIME = 20 * 60;
 
 /**
  * Timestamp window used as a grace period by code that compares external

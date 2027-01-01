@@ -26,6 +26,7 @@
 #include <netbase.h>
 #include <node/blockstorage.h>
 #include <node/context.h>
+#include <node/internal_miner.h>
 #include <node/miner.h>
 #include <node/mining_args.h>
 #include <node/mining_types.h>
@@ -63,6 +64,7 @@
 #include <versionbits.h>
 
 #include <algorithm>
+#include <any>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -170,7 +172,7 @@ static bool GenerateBlock(ChainstateManager& chainman, CBlock&& block, uint64_t&
     block_out.reset();
     block.hashMerkleRoot = BlockMerkleRoot(block);
 
-    while (max_tries > 0 && block.nNonce < std::numeric_limits<uint32_t>::max() && !CheckProofOfWork(block.GetHash(), block.nBits, chainman.GetConsensus()) && !chainman.m_interrupt) {
+    while (max_tries > 0 && block.nNonce < std::numeric_limits<uint32_t>::max() && !CheckProofOfWork(block.GetPoWHash(), block.nBits, chainman.GetConsensus()) && !chainman.m_interrupt) {
         ++block.nNonce;
         --max_tries;
     }
@@ -190,6 +192,13 @@ static bool GenerateBlock(ChainstateManager& chainman, CBlock&& block, uint64_t&
     }
 
     return true;
+}
+
+static node::InternalMiner& EnsureInternalMiner(const std::any& context)
+{
+    NodeContext& node{EnsureAnyNodeContext(context)};
+    if (!node.internal_miner) throw JSONRPCError(RPC_INTERNAL_ERROR, "The miner is not available");
+    return *node.internal_miner;
 }
 
 static UniValue generateBlocks(ChainstateManager& chainman, Mining& miner, const CScript& coinbase_output_script, int nGenerate, uint64_t nMaxTries)
@@ -281,6 +290,88 @@ static RPCMethod generatetodescriptor()
     ChainstateManager& chainman = EnsureChainman(node);
 
     return generateBlocks(chainman, miner, coinbase_output_script, num_blocks, max_tries);
+},
+    };
+}
+
+static RPCMethod startmining()
+{
+    return RPCMethod{"startmining",
+        "Mine blocks with the processor of this computer until stopmining is called or the node stops.\n"
+        "Mining begins once the node is connected and has caught up with its peers. If it is running already, it restarts with the new settings.\n",
+        {
+            {"address", RPCArg::Type::STR, RPCArg::Optional::NO, "The address to send the block rewards to."},
+            {"threads", RPCArg::Type::NUM, RPCArg::DefaultHint{strprintf("half of the processor threads, at most %d", node::MAX_DEFAULT_MINER_THREADS)}, "How many threads to use. Each one needs 8 MiB of memory."},
+            {"force", RPCArg::Type::BOOL, RPCArg::Default{false}, "Mine even without peers or while still catching up. Only for the first node of a network."},
+        },
+        RPCResult{RPCResult::Type::NUM, "", "The number of threads started"},
+        RPCExamples{
+            HelpExampleCli("startmining", "\"myaddress\"")
+            + HelpExampleCli("startmining", "\"myaddress\" 4")
+            + HelpExampleRpc("startmining", "\"myaddress\", 4")
+        },
+        [](const RPCMethod& self, const JSONRPCRequest& request) -> UniValue
+{
+    const CTxDestination destination{DecodeDestination(request.params[0].get_str())};
+    if (!IsValidDestination(destination)) {
+        throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Error: Invalid address");
+    }
+    const int threads{request.params[1].isNull() ? node::DefaultMinerThreads() : request.params[1].getInt<int>()};
+    if (threads < 1 || threads > node::MAX_MINER_THREADS) {
+        throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("threads must be between 1 and %d", node::MAX_MINER_THREADS));
+    }
+    EnsureInternalMiner(request.context).Start(GetScriptForDestination(destination), threads, self.Arg<bool>("force"));
+    return threads;
+},
+    };
+}
+
+static RPCMethod stopmining()
+{
+    return RPCMethod{"stopmining",
+        "Stop the mining started with startmining. The node keeps running.\n",
+        {},
+        RPCResult{RPCResult::Type::NONE, "", ""},
+        RPCExamples{HelpExampleCli("stopmining", "") + HelpExampleRpc("stopmining", "")},
+        [](const RPCMethod& self, const JSONRPCRequest& request) -> UniValue
+{
+    EnsureInternalMiner(request.context).Stop();
+    return UniValue::VNULL;
+},
+    };
+}
+
+static RPCMethod getminerstatus()
+{
+    return RPCMethod{"getminerstatus",
+        "Returns what the miner started with startmining is doing.\n",
+        {},
+        RPCResult{
+            RPCResult::Type::OBJ, "", "",
+            {
+                {RPCResult::Type::BOOL, "running", "whether the miner is started"},
+                {RPCResult::Type::STR, "state", "stopped, starting, waiting for peers, syncing, mining, or an error"},
+                {RPCResult::Type::NUM, "threads", "the number of threads"},
+                {RPCResult::Type::NUM, "hashrate", "hashes per second, average of the last 30 seconds"},
+                {RPCResult::Type::NUM, "blocks_found", "blocks found since the start"},
+                {RPCResult::Type::NUM, "uptime", "seconds since the start"},
+                {RPCResult::Type::STR, "address", /*optional=*/true, "the address that gets the block rewards"},
+            }},
+        RPCExamples{HelpExampleCli("getminerstatus", "") + HelpExampleRpc("getminerstatus", "")},
+        [](const RPCMethod& self, const JSONRPCRequest& request) -> UniValue
+{
+    const node::InternalMinerStatus status{EnsureInternalMiner(request.context).GetStatus()};
+    UniValue obj(UniValue::VOBJ);
+    obj.pushKV("running", status.running);
+    obj.pushKV("state", status.state);
+    obj.pushKV("threads", status.threads);
+    obj.pushKV("hashrate", status.hashrate);
+    obj.pushKV("blocks_found", status.blocks_found);
+    obj.pushKV("uptime", static_cast<int64_t>(status.uptime.count()));
+    if (CTxDestination destination; status.running && ExtractDestination(status.script, destination)) {
+        obj.pushKV("address", EncodeDestination(destination));
+    }
+    return obj;
 },
     };
 }
@@ -1182,6 +1273,9 @@ void RegisterMiningRPCCommands(CRPCTable& t)
     static const CRPCCommand commands[]{
         {"mining", &getnetworkhashps},
         {"mining", &getmininginfo},
+        {"mining", &startmining},
+        {"mining", &stopmining},
+        {"mining", &getminerstatus},
         {"mining", &prioritisetransaction},
         {"mining", &getprioritisedtransactions},
         {"mining", &getblocktemplate},

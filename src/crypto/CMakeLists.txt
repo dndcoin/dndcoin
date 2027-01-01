@@ -28,6 +28,13 @@ target_link_libraries(bitcoin_crypto
     core_interface
 )
 
+# DNDcoin: yespower proof-of-work hash (see crypto/yespower/README-DNDCOIN.md).
+add_subdirectory(yespower)
+target_link_libraries(bitcoin_crypto
+  PUBLIC
+    dndcoin_yespower
+)
+
 if(HAVE_SSE41)
   target_compile_definitions(bitcoin_crypto PRIVATE ENABLE_SSE41)
   target_sources(bitcoin_crypto PRIVATE sha256_sse41.cpp)

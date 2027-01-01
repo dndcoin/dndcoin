@@ -12,9 +12,26 @@
 #include <util/time.h>
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
+
+/** 8 MiB work area for GetPoWHash(), reused between calls and freed with this object.
+ *  Not to be shared between threads. */
+class PoWScratch
+{
+public:
+    PoWScratch();
+    ~PoWScratch();
+    PoWScratch(const PoWScratch&) = delete;
+    PoWScratch& operator=(const PoWScratch&) = delete;
+
+private:
+    friend class CBlockHeader;
+    struct Region;
+    const std::unique_ptr<Region> m_region;
+};
 
 /** Nodes collect new transactions into a block, hash them into a hash tree,
  * and scan through nonce values to make the block's hash satisfy proof-of-work
@@ -56,7 +73,15 @@ public:
         return (nBits == 0);
     }
 
+    /** Block id: SHA-256d of the header, as in Bitcoin. */
     uint256 GetHash() const;
+
+    /** DNDcoin proof-of-work hash: yespower 1.0 (N=2048, r=32, pers "DNDcoin") of the header.
+     *  This, not GetHash(), is compared to the target. */
+    uint256 GetPoWHash() const;
+
+    /** The same hash. Miners use this one: the memory belongs to the caller, not to the thread. */
+    uint256 GetPoWHash(PoWScratch& scratch) const;
 
     NodeSeconds Time() const
     {
